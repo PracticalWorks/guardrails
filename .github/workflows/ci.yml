@@ -15,3 +15,12 @@ jobs:
       run: |
         pnpm guard
         pnpm test
+
+  # The hooks run under /bin/sh, which on macOS is bash 3.2 and parses less than
+  # Linux's dash or bash 5. Only a macOS runner exercises that shell.
+  check-macos:
+    uses: PracticalWorks/.github/.github/workflows/test.yml@v1
+    with:
+      runner: '["macos-latest"]'
+      lint: ""
+      test: "pnpm test"

@@ -198,6 +198,38 @@ describe("the shared hooks hand control back to the repo", () => {
   });
 });
 
+describe("every shipped shell file parses under each POSIX shell present", () => {
+  // A hook that fails to parse refuses every commit. macOS /bin/sh is bash 3.2,
+  // which rejects constructs bash 5 and dash accept, so a Linux-only run of this
+  // proves nothing about macOS: CI also runs this suite on a macOS runner.
+  const PKG = fileURLToPath(new URL(".", import.meta.url));
+  const { files } = JSON.parse(readFileSync(join(PKG, "package.json"), "utf8"));
+  const shipped = execFileSync("git", ["ls-files", "--", ...files], { cwd: PKG, env: gitEnv(), encoding: "utf8" })
+    .split("\n")
+    .filter(Boolean)
+    .map((f) => [f, readFileSync(join(PKG, f), "utf8").split("\n", 1)[0]]);
+  // A bash script is held to bash; a sh hook, and a .sh library it sources, to every POSIX sh.
+  const bashScripts = shipped.filter(([, line]) => /^#!.*\bbash\b/.test(line)).map(([f]) => f);
+  const shScripts = shipped.filter(([f, line]) => !bashScripts.includes(f) && (f.endsWith(".sh") || line.startsWith("#!/bin/sh"))).map(([f]) => f);
+  const on = (cmd) => spawnSync("sh", ["-c", `command -v ${cmd}`]).status === 0;
+  const posix = [["/bin/sh"], ...(on("bash") ? [["bash", "--posix"]] : []), ...(on("dash") ? [["dash"]] : [])];
+  const cases = [
+    ...posix.flatMap((sh) => shScripts.map((f) => [sh.join(" "), f, sh])),
+    ...(on("bash") ? bashScripts.map((f) => ["bash", f, ["bash"]]) : []),
+  ];
+
+  it("finds the shell files the package ships", () => {
+    expect(shScripts).toEqual(expect.arrayContaining(["hooks/pre-commit", "hooks/pre-push", "hooks/commit-msg", "hooks/lib/path-guard.sh"]));
+    expect(bashScripts).toEqual(["agent-hooks/block-secret-print.sh"]);
+  });
+
+  it.each(cases)("%s -n %s", (_, file, [bin, ...flags]) => {
+    const run = spawnSync(bin, [...flags, "-n", join(PKG, file)], { encoding: "utf8" });
+    expect(run.stderr).toBe("");
+    expect(run.status).toBe(0);
+  });
+});
+
 describe("the path guard: secrets and build output never staged or pushed", () => {
   const ZERO = "0000000000000000000000000000000000000000";
   const ALLOW = "GUARDRAILS_ALLOW_PATHS=1";
