@@ -47,12 +47,14 @@ path_guard_check() {
   hits=$(
     while IFS= read -r p; do
       path_guard_kind "$p"
+      # Each pattern opens with "(": inside $( ), bash 3.2 (macOS /bin/sh) reads
+      # a bare pattern's ")" as the end of the substitution and cannot parse.
       case $kind/$p in
-        secret/*) printf '    %-36s secret\n' "$p" ;;
+        (secret/*) printf '    %-36s secret\n' "$p" ;;
         # One line per build directory: node_modules alone can be thousands of paths.
-        bulk/*/*) printf '    %-36s build output\n' "${p%%/*}/" ;;
-        bulk/*) printf '    %-36s build output\n' "$p" ;;
-        log/*) printf '    %-36s log\n' "$p" ;;
+        (bulk/*/*) printf '    %-36s build output\n' "${p%%/*}/" ;;
+        (bulk/*) printf '    %-36s build output\n' "$p" ;;
+        (log/*) printf '    %-36s log\n' "$p" ;;
       esac
     done | sort -u
   )
