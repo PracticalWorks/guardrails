@@ -576,9 +576,9 @@ describe("factory-guardrails repo-defaults", () => {
   }
 
   /** Run the CLI WITHOUT blocking, so the in-process stub can answer it. */
-  function run(dir, api, argv = [], env = {}) {
+  function run(dir, api, argv = [], env = {}, command = "repo-defaults") {
     return new Promise((resolve) => {
-      const child = spawn(process.execPath, [CLI, "repo-defaults", ...argv], {
+      const child = spawn(process.execPath, [CLI, command, ...argv], {
         cwd: dir,
         env: { ...gitEnv(), GITHUB_API_URL: api.url, GH_TOKEN: "stub-token", GITHUB_TOKEN: "", ...env },
       });
@@ -591,6 +591,31 @@ describe("factory-guardrails repo-defaults", () => {
   }
 
   const admin = { admin: true, maintain: true, push: true, triage: true, pull: true };
+
+  it("does not apply repo defaults during install", async () => {
+    const api = await stubGitHub({ repo: { full_name: "abc-org/example", delete_branch_on_merge: false, permissions: admin } });
+    try {
+      const out = await run(tempRepo(), api, ["abc-org/example"], {}, "install");
+      expect(out.status).toBe(0);
+      expect(api.seen).toEqual([]);
+    } finally {
+      api.close();
+    }
+  });
+
+  it("adopts local hooks and repo defaults only when explicitly requested", async () => {
+    const api = await stubGitHub({ repo: { full_name: "abc-org/example", delete_branch_on_merge: false, permissions: admin } });
+    const dir = tempRepo();
+    try {
+      const out = await run(dir, api, ["abc-org/example"], {}, "adopt");
+      expect(out.status).toBe(0);
+      expect(out.stdout).toMatch(/delete_branch_on_merge false -> true/);
+      expect(hooksPath(dir)).toBeTruthy();
+      expect(api.seen.map((r) => r.method)).toEqual(["GET", "PATCH"]);
+    } finally {
+      api.close();
+    }
+  });
 
   it("changes nothing when the setting is already on", async () => {
     const api = await stubGitHub({ repo: { full_name: "abc-org/example", delete_branch_on_merge: true, permissions: admin } });
