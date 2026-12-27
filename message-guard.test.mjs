@@ -50,6 +50,8 @@ describe("details nobody can approve", () => {
     "Your password is required to sign in",
     "Stays 2027-01-02 to 2027-01-09, $1,500.00 payout, invoice 102726",
     "The door code is 4821",
+    "The alarm security code is 4821",
+    "WiFi network: The Blue Heron Guest House Upstairs 5G\nPassword: sandy2024",
     "Your account is all set for 2027",
   ])("lets through: %s", (text) => expect(findSensitive(text)).toEqual([]));
 });
