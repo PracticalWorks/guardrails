@@ -1,6 +1,6 @@
 {
   "name": "@practicalworks/guardrails",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "Shared git hooks and a Claude Code secret guard, installed by one dev dependency: a ticket ref on every commit, your own hooks kept, and an AI agent that can't print your secrets.",
   "keywords": [
     "git-hooks",
@@ -32,14 +32,22 @@
   "files": [
     "bin",
     "hooks",
-    "agent-hooks"
+    "agent-hooks",
+    "lib"
   ],
+  "exports": {
+    "./message-guard": {
+      "types": "./lib/message-guard.d.mts",
+      "default": "./lib/message-guard.mjs"
+    },
+    "./package.json": "./package.json"
+  },
   "engines": {
     "node": ">=20"
   },
   "scripts": {
     "build": "node -e \"process.exit(0)\"",
-    "test": "vitest run install.test.mjs",
+    "test": "vitest run install.test.mjs message-guard.test.mjs",
     "guard": "node --test scripts/guard.test.mjs scripts/verify-npm-provenance.test.mjs && node scripts/guard.mjs",
     "guard:history": "node scripts/guard.mjs --history"
   },

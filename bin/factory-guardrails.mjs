@@ -25,6 +25,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { MESSAGE_TOOLS, POLICY_FILE, messageHook } from "../lib/message-hook.mjs";
 
 const HOOKS_DIR = resolve(fileURLToPath(new URL("../hooks", import.meta.url)));
 /** Deliberately NOT under hooks/: core.hooksPath would pick it up as a git hook. */
@@ -117,14 +118,29 @@ function uninstallGitHooks(root) {
 // INVOKES the installed package, so a version bump moves the guard. Claude Code
 // runs hooks in a plain shell without node_modules/.bin on PATH, so a local
 // install is named by path (quoted: project paths can contain spaces).
-function agentHookCommand(root) {
+function hookCommand(root, name) {
   return existsSync(join(root, "node_modules", ".bin", "factory-guardrails"))
-    ? '"$CLAUDE_PROJECT_DIR"/node_modules/.bin/factory-guardrails agent-hook'
-    : "factory-guardrails agent-hook";
+    ? `"$CLAUDE_PROJECT_DIR"/node_modules/.bin/factory-guardrails ${name}`
+    : `factory-guardrails ${name}`;
 }
 
+/** The hooks install wires. The message guard is opt-in: it needs the repo's own
+ * policy, so a repo without one gets no entry. It fails CLOSED (`onFailure`), since
+ * a crashed check must not let the message out. */
+const AGENT_HOOKS = [
+  { name: "agent-hook", label: "agent hook", matcher: "Bash", wanted: () => true },
+  {
+    name: "message-hook",
+    label: "message hook",
+    matcher: MESSAGE_TOOLS,
+    options: { timeout: 90, onFailure: "block" },
+    wanted: (root) => existsSync(join(root, POLICY_FILE)),
+  },
+];
+
 /** Ours in either form install writes — so a layout change re-points it, never doubles it. */
-const isOurs = (hook) => /(^|\/)factory-guardrails agent-hook$/.test(String(hook?.command ?? ""));
+const isHook = (hook, name) => new RegExp(`(^|/)factory-guardrails ${name}$`).test(String(hook?.command ?? ""));
+const isOurs = (hook) => AGENT_HOOKS.some((h) => isHook(hook, h.name));
 const isObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 
 /** The parsed settings, `{}` when absent, or null when it is not a shape we can edit safely. */
@@ -143,8 +159,8 @@ function readSettings(root) {
   return s;
 }
 
-const findOurs = (s) =>
-  (s?.hooks?.PreToolUse ?? []).flatMap((group) => (Array.isArray(group?.hooks) ? group.hooks : [])).find(isOurs);
+const findHook = (s, matches) =>
+  (s?.hooks?.PreToolUse ?? []).flatMap((group) => (Array.isArray(group?.hooks) ? group.hooks : [])).find(matches);
 
 const writeSettings = (root, s) => {
   mkdirSync(join(root, ".claude"), { recursive: true });
@@ -158,25 +174,36 @@ function installAgentHook(root) {
     console.warn(`guardrails: ${SETTINGS} is not a settings object — agent hook NOT wired. Fix it and re-run install.`);
     return;
   }
-  const command = agentHookCommand(root);
-  const ours = findOurs(settings);
+  const wired = [];
+  for (const { name, matcher, options, wanted } of AGENT_HOOKS) {
+    if (!wanted(root)) continue;
+    const command = hookCommand(root, name);
+    const group = settings.hooks?.PreToolUse?.find((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => isHook(h, name)));
+    const ours = group?.hooks.find((h) => isHook(h, name));
+    // A matcher shared with someone else's hook is theirs to keep.
+    const stale = ours && group.hooks.length === 1 && group.matcher !== matcher;
+    if (ours?.command === command && !stale) {
+      console.log(`guardrails: ${name} already wired (${SETTINGS}).`);
+      continue;
+    }
+    if (ours) {
+      ours.command = command;
+      if (stale) group.matcher = matcher;
+    } else {
+      settings.hooks ??= {};
+      (settings.hooks.PreToolUse ??= []).push({ matcher, hooks: [{ type: "command", command, ...options }] });
+    }
+    wired.push(`${name} (${command})`);
+  }
   // No write at all when nothing changes: re-running install must leave no diff.
-  if (ours?.command === command) {
-    console.log(`guardrails: agent hook already wired (${SETTINGS}).`);
-    return;
-  }
-  if (ours) ours.command = command;
-  else {
-    settings.hooks ??= {};
-    (settings.hooks.PreToolUse ??= []).push({ matcher: "Bash", hooks: [{ type: "command", command }] });
-  }
+  if (!wired.length) return;
   writeSettings(root, settings);
-  console.log(`guardrails: agent hook wired in ${SETTINGS} (${command}).`);
+  console.log(`guardrails: wired in ${SETTINGS}: ${wired.join(", ")}.`);
 }
 
 function uninstallAgentHook(root) {
   const settings = readSettings(root);
-  if (!findOurs(settings)) return;
+  if (!findHook(settings, isOurs)) return;
   // Only the groups our removal emptied go; everything else stays as it was.
   const kept = [];
   for (const group of settings.hooks.PreToolUse) {
@@ -201,12 +228,16 @@ function status() {
   const root = repoRoot();
   const current = tryGit(["config", "--local", "core.hooksPath"], root);
   const target = relative(root, HOOKS_DIR) || ".";
-  const agent = findOurs(readSettings(root));
-  const installed = current === target && Boolean(agent);
+  const settings = readSettings(root);
+  const hooks = AGENT_HOOKS.map((h) => ({ ...h, wanted: h.wanted(root), entry: findHook(settings, (hook) => isHook(hook, h.name)) }));
+  const installed = current === target && hooks.every((h) => !h.wanted || h.entry);
   console.log(`guardrails: ${installed ? "INSTALLED" : "NOT installed"}`);
   console.log(`  core.hooksPath: ${current ?? "(unset)"}`);
   console.log(`  this package:   ${target}`);
-  console.log(`  agent hook:     ${agent ? agent.command : `(none in ${SETTINGS})`}`);
+  for (const { label, wanted, entry } of hooks) {
+    const missing = wanted ? `(none in ${SETTINGS})` : `(off, no ${POLICY_FILE})`;
+    console.log(`  ${`${label}:`.padEnd(15)} ${entry ? entry.command : missing}`);
+  }
   const local = join(root, ".guardrails");
   console.log(`  repo hooks:     ${existsSync(local) ? local : "(none — .guardrails/ absent)"}`);
   process.exit(installed ? 0 : 1);
@@ -295,6 +326,9 @@ const HELP = `factory-guardrails — the shop's shared git hooks and agent guard
   uninstall   restore core.hooksPath; remove only the agent-hook entry
   status      report both halves (exit 1 if either is not wired)
   agent-hook  the Claude Code PreToolUse guard install wires (tool call on stdin)
+  message-hook
+              the message guard install wires when .guardrails/message-policy.md
+              exists: refuses a draft or send that breaks that policy
   repo-defaults [owner/repo]
               turn on GitHub's "automatically delete head branches" for the
               repo (default: the origin remote); needs an admin token, so run
@@ -314,6 +348,7 @@ if (cmd === "install") install();
 else if (cmd === "uninstall") uninstall();
 else if (cmd === "status") status();
 else if (cmd === "agent-hook") agentHook();
+else if (cmd === "message-hook") process.stdout.write(await messageHook(readFileSync(0, "utf8"), process.env.CLAUDE_PROJECT_DIR || process.cwd()));
 else if (cmd === "repo-defaults") await repoDefaults(process.argv[3]);
 else {
   console.log(HELP);
