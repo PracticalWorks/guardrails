@@ -26,6 +26,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MESSAGE_TOOLS, POLICY_FILE, messageHook } from "../lib/message-hook.mjs";
+import { RULES_FILE, sessionRules } from "../lib/session-rules.mjs";
 
 const HOOKS_DIR = resolve(fileURLToPath(new URL("../hooks", import.meta.url)));
 /** Deliberately NOT under hooks/: core.hooksPath would pick it up as a git hook. */
@@ -126,17 +127,29 @@ function hookCommand(root, name) {
 
 /** The hooks install wires. The message guard is opt-in: it needs the repo's own
  * policy, so a repo without one gets no entry. It fails CLOSED (`onFailure`), since
- * a crashed check must not let the message out. */
+ * a crashed check must not let the message out. Session rules are opt-in the same way:
+ * no matcher, so they load on startup, resume, clear and after a compaction. */
 const AGENT_HOOKS = [
-  { name: "agent-hook", label: "agent hook", matcher: "Bash", wanted: () => true },
+  { name: "agent-hook", label: "agent hook", event: "PreToolUse", matcher: "Bash", wanted: () => true },
   {
     name: "message-hook",
     label: "message hook",
+    event: "PreToolUse",
+    file: POLICY_FILE,
     matcher: MESSAGE_TOOLS,
     options: { timeout: 90, onFailure: "block" },
     wanted: (root) => existsSync(join(root, POLICY_FILE)),
   },
+  {
+    name: "session-rules",
+    label: "session rules",
+    event: "SessionStart",
+    file: RULES_FILE,
+    wanted: (root) => existsSync(join(root, RULES_FILE)),
+  },
 ];
+
+const EVENTS = [...new Set(AGENT_HOOKS.map((h) => h.event))];
 
 /** Ours in either form install writes — so a layout change re-points it, never doubles it. */
 const isHook = (hook, name) => new RegExp(`(^|/)factory-guardrails ${name}$`).test(String(hook?.command ?? ""));
@@ -154,13 +167,13 @@ function readSettings(root) {
     return null;
   }
   if (!isObject(s)) return null;
-  const pre = s.hooks?.PreToolUse;
-  if (s.hooks !== undefined && (!isObject(s.hooks) || (pre !== undefined && !Array.isArray(pre)))) return null;
+  if (s.hooks !== undefined && !isObject(s.hooks)) return null;
+  if (EVENTS.some((event) => s.hooks?.[event] !== undefined && !Array.isArray(s.hooks[event]))) return null;
   return s;
 }
 
 const findHook = (s, matches) =>
-  (s?.hooks?.PreToolUse ?? []).flatMap((group) => (Array.isArray(group?.hooks) ? group.hooks : [])).find(matches);
+  EVENTS.flatMap((event) => s?.hooks?.[event] ?? []).flatMap((group) => (Array.isArray(group?.hooks) ? group.hooks : [])).find(matches);
 
 const writeSettings = (root, s) => {
   mkdirSync(join(root, ".claude"), { recursive: true });
@@ -175,10 +188,10 @@ function installAgentHook(root) {
     return;
   }
   const wired = [];
-  for (const { name, matcher, options, wanted } of AGENT_HOOKS) {
+  for (const { name, event, matcher, options, wanted } of AGENT_HOOKS) {
     if (!wanted(root)) continue;
     const command = hookCommand(root, name);
-    const group = settings.hooks?.PreToolUse?.find((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => isHook(h, name)));
+    const group = settings.hooks?.[event]?.find((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => isHook(h, name)));
     const ours = group?.hooks.find((h) => isHook(h, name));
     // A matcher shared with someone else's hook is theirs to keep.
     const stale = ours && group.hooks.length === 1 && group.matcher !== matcher;
@@ -191,7 +204,7 @@ function installAgentHook(root) {
       if (stale) group.matcher = matcher;
     } else {
       settings.hooks ??= {};
-      (settings.hooks.PreToolUse ??= []).push({ matcher, hooks: [{ type: "command", command, ...options }] });
+      (settings.hooks[event] ??= []).push({ ...(matcher && { matcher }), hooks: [{ type: "command", command, ...options }] });
     }
     wired.push(`${name} (${command})`);
   }
@@ -205,14 +218,17 @@ function uninstallAgentHook(root) {
   const settings = readSettings(root);
   if (!findHook(settings, isOurs)) return;
   // Only the groups our removal emptied go; everything else stays as it was.
-  const kept = [];
-  for (const group of settings.hooks.PreToolUse) {
-    const rest = Array.isArray(group?.hooks) ? group.hooks.filter((hook) => !isOurs(hook)) : null;
-    if (rest === null || rest.length === group.hooks.length) kept.push(group);
-    else if (rest.length) kept.push({ ...group, hooks: rest });
+  for (const event of EVENTS) {
+    if (!settings.hooks[event]) continue;
+    const kept = [];
+    for (const group of settings.hooks[event]) {
+      const rest = Array.isArray(group?.hooks) ? group.hooks.filter((hook) => !isOurs(hook)) : null;
+      if (rest === null || rest.length === group.hooks.length) kept.push(group);
+      else if (rest.length) kept.push({ ...group, hooks: rest });
+    }
+    if (kept.length) settings.hooks[event] = kept;
+    else delete settings.hooks[event];
   }
-  if (kept.length) settings.hooks.PreToolUse = kept;
-  else delete settings.hooks.PreToolUse;
   if (!Object.keys(settings.hooks).length) delete settings.hooks;
   writeSettings(root, settings);
   console.log(`guardrails: agent hook removed from ${SETTINGS}.`);
@@ -234,8 +250,8 @@ function status() {
   console.log(`guardrails: ${installed ? "INSTALLED" : "NOT installed"}`);
   console.log(`  core.hooksPath: ${current ?? "(unset)"}`);
   console.log(`  this package:   ${target}`);
-  for (const { label, wanted, entry } of hooks) {
-    const missing = wanted ? `(none in ${SETTINGS})` : `(off, no ${POLICY_FILE})`;
+  for (const { label, file, wanted, entry } of hooks) {
+    const missing = wanted ? `(none in ${SETTINGS})` : `(off, no ${file})`;
     console.log(`  ${`${label}:`.padEnd(15)} ${entry ? entry.command : missing}`);
   }
   const local = join(root, ".guardrails");
@@ -329,6 +345,9 @@ const HELP = `factory-guardrails — the shop's shared git hooks and agent guard
   message-hook
               the message guard install wires when .guardrails/message-policy.md
               exists: refuses a draft or send that breaks that policy
+  session-rules
+              the SessionStart hook install wires when .guardrails/session-rules.md
+              exists: puts those rules in every Claude Code session
   repo-defaults [owner/repo]
               turn on GitHub's "automatically delete head branches" for the
               repo (default: the origin remote); needs an admin token, so run
@@ -349,6 +368,7 @@ else if (cmd === "uninstall") uninstall();
 else if (cmd === "status") status();
 else if (cmd === "agent-hook") agentHook();
 else if (cmd === "message-hook") process.stdout.write(await messageHook(readFileSync(0, "utf8"), process.env.CLAUDE_PROJECT_DIR || process.cwd()));
+else if (cmd === "session-rules") process.stdout.write(sessionRules(process.env.CLAUDE_PROJECT_DIR || process.cwd()));
 else if (cmd === "repo-defaults") await repoDefaults(process.argv[3]);
 else {
   console.log(HELP);

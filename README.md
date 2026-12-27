@@ -95,6 +95,7 @@ factory-guardrails install      # point core.hooksPath here + wire the agent hoo
 factory-guardrails uninstall    # restore core.hooksPath; remove only our agent-hook entry
 factory-guardrails status       # report both halves (exit 1 if either is not wired)
 factory-guardrails agent-hook   # the PreToolUse guard itself; install wires it, you never call it
+factory-guardrails session-rules # prints the repo's session rules; wired when .guardrails/session-rules.md exists
 factory-guardrails message-hook # the message guard itself; wired when .guardrails/message-policy.md exists
 factory-guardrails repo-defaults [owner/repo]  # set the repo's GitHub defaults (admin token; idempotent)
 ```
@@ -121,6 +122,10 @@ The write is additive and idempotent: your own hooks and keys stay, and a second
 Repo-specific rules go in `.guardrails/block-secret-print` (executable): it runs only after the shared guard allows, receives the same tool-call JSON on stdin, and its exit code is the verdict (2 blocks). The guard needs `jq`; without it, and on any internal error, it allows — a guard that can brick the shell gets turned off.
 
 Copied the old template in an earlier version? Delete `.claude/hooks/block-secret-print.sh` and its entry; `install` adds the one that moves with the package.
+
+## Session rules
+
+Claude Code shows only the first 4,096 characters of an MCP server's instructions, so rules delivered that way can be cut without anyone noticing. Put the ones every session must see in `.guardrails/session-rules.md` and run `install`: a `SessionStart` hook loads them on startup, on resume, after `/clear` and after a compaction. Keep the file under 9,500 characters; past that, the session is told to read the file instead. This is guidance, not a lock. What must never happen belongs in the message guard.
 
 ## The message guard
 

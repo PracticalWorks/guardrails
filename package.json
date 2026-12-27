@@ -47,7 +47,7 @@
   },
   "scripts": {
     "build": "node -e \"process.exit(0)\"",
-    "test": "vitest run install.test.mjs message-guard.test.mjs",
+    "test": "vitest run install.test.mjs message-guard.test.mjs session-rules.test.mjs",
     "guard": "node --test scripts/guard.test.mjs scripts/verify-npm-provenance.test.mjs && node scripts/guard.mjs",
     "guard:history": "node scripts/guard.mjs --history"
   },
