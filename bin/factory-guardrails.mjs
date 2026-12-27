@@ -189,7 +189,11 @@ function installAgentHook(root) {
   }
   const wired = [];
   for (const { name, event, matcher, options, wanted } of AGENT_HOOKS) {
-    if (!wanted(root)) continue;
+    if (!wanted(root)) {
+      // Its file is gone, so the entry goes too: a guard with no policy refuses everything.
+      if (dropHooks(settings, (hook) => isHook(hook, name))) wired.push(`${name} removed`);
+      continue;
+    }
     const command = hookCommand(root, name);
     const group = settings.hooks?.[event]?.find((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => isHook(h, name)));
     const ours = group?.hooks.find((h) => isHook(h, name));
@@ -211,18 +215,17 @@ function installAgentHook(root) {
   // No write at all when nothing changes: re-running install must leave no diff.
   if (!wired.length) return;
   writeSettings(root, settings);
-  console.log(`guardrails: wired in ${SETTINGS}: ${wired.join(", ")}.`);
+  console.log(`guardrails: updated ${SETTINGS}: ${wired.join(", ")}.`);
 }
 
-function uninstallAgentHook(root) {
-  const settings = readSettings(root);
-  if (!findHook(settings, isOurs)) return;
-  // Only the groups our removal emptied go; everything else stays as it was.
+/** Takes matching hooks out. Only the groups that empties go; everything else stays as it was. */
+function dropHooks(settings, matches) {
+  if (!findHook(settings, matches)) return false;
   for (const event of EVENTS) {
     if (!settings.hooks[event]) continue;
     const kept = [];
     for (const group of settings.hooks[event]) {
-      const rest = Array.isArray(group?.hooks) ? group.hooks.filter((hook) => !isOurs(hook)) : null;
+      const rest = Array.isArray(group?.hooks) ? group.hooks.filter((hook) => !matches(hook)) : null;
       if (rest === null || rest.length === group.hooks.length) kept.push(group);
       else if (rest.length) kept.push({ ...group, hooks: rest });
     }
@@ -230,6 +233,12 @@ function uninstallAgentHook(root) {
     else delete settings.hooks[event];
   }
   if (!Object.keys(settings.hooks).length) delete settings.hooks;
+  return true;
+}
+
+function uninstallAgentHook(root) {
+  const settings = readSettings(root);
+  if (!dropHooks(settings, isOurs)) return;
   writeSettings(root, settings);
   console.log(`guardrails: agent hook removed from ${SETTINGS}.`);
 }

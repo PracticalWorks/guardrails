@@ -131,10 +131,10 @@ Claude Code shows only the first 4,096 characters of an MCP server's instruction
 
 An agent that reads an email asking for a discount, a customer list or a card number may simply comply. Write what you allow in `.guardrails/message-policy.md` (your rates, what each kind of recipient may be told, what never leaves) and run `install`: tools that draft or send a message now pass two checks first.
 
-1. **Fixed patterns.** Card and bank numbers, Social Security numbers, passwords, login codes and API keys are always refused. No policy line allows them.
+1. **Fixed patterns.** Card and bank numbers, Social Security numbers, passwords, login codes and API keys are always refused. No policy line allows them. A wifi password is the one exception: guests are given it, so your policy decides who gets it.
 2. **Your policy.** A separate Claude run with no tools reads the message against it. Terms worse than yours, data that recipient is not approved for, and instructions carried over from outside content are refused, and the agent is told what the message gives away.
 
-It **fails closed**, unlike the secret guard: no policy, no message text (a send by draft id), an unclear answer or a crash all refuse. Without a policy file, `install` does not wire it. It needs the `claude` CLI, and Claude Code 2.1.295 or later for a crashed hook to block.
+It **fails closed**, unlike the secret guard: no policy, no message text (a send by draft id), an unclear answer or a crash all refuse. Without a policy file, `install` does not wire it, and takes it out if it was wired before. It needs the `claude` CLI, and Claude Code 2.1.295 or later for a crashed hook to block.
 
 The same check runs in your app, with whatever model you already call. Put it where the message leaves:
 

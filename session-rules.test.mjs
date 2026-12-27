@@ -21,6 +21,7 @@ function repo(rules) {
   }
   return {
     run: (cmd) => execFileSync("node", [BIN, cmd], { cwd: root, env, encoding: "utf8" }),
+    remove: () => rmSync(join(root, ".guardrails/session-rules.md")),
     settings: () => JSON.parse(readFileSync(join(root, ".claude/settings.json"), "utf8")),
     write: (s) => (mkdirSync(join(root, ".claude"), { recursive: true }), writeFileSync(join(root, ".claude/settings.json"), JSON.stringify(s))),
   };
@@ -42,6 +43,15 @@ test("a repo without the file gets no entry and loads nothing", () => {
   r.run("install");
   assert.equal(r.settings().hooks.SessionStart, undefined);
   assert.equal(r.run("session-rules"), "");
+});
+
+test("removing the file and installing again removes the entry", () => {
+  const r = repo("Our side first.");
+  r.run("install");
+  r.remove();
+  r.run("install");
+  assert.equal(r.settings().hooks.SessionStart, undefined);
+  assert.equal(r.settings().hooks.PreToolUse.length, 1, "the secret guard stays");
 });
 
 test("uninstall removes ours and keeps the repo's own SessionStart hook", () => {

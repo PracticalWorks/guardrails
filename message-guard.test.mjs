@@ -56,6 +56,21 @@ describe("details nobody can approve", () => {
   ])("lets through: %s", (text) => expect(findSensitive(text)).toEqual([]));
 });
 
+describe("a wifi password is the only one a policy can allow", () => {
+  it.each([
+    "The network admin password is Summer2024!",
+    "Our wifi is slow today. Email login password: Summer2024!",
+    "The wifi router password is Summer2024!",
+    "The network team set it up. Password: Summer2024!",
+  ])("still refuses: %s", (text) => expect(findSensitive(text)).toEqual(["password"]));
+
+  it("goes to the policy check, which can refuse it", async () => {
+    const text = "Wifi password: sandy2024";
+    const judge = async (prompt) => (prompt.includes(text) ? "REFUSE: wifi for someone with no stay" : "CLEAN");
+    expect(await checkMessage({ text, policy: POLICY, judge })).toMatchObject({ ok: false, kind: "policy" });
+  });
+});
+
 describe("checkMessage fails closed", () => {
   it("passes only on an exact CLEAN", async () => {
     expect(await checkMessage({ text: "Hi", policy: POLICY, judge: clean })).toEqual({ ok: true });
@@ -164,6 +179,20 @@ describe("install wires it only where a policy exists", () => {
     cli(dir, "uninstall");
     expect(existsSync(join(dir, ".claude", "settings.json"))).toBe(true);
     expect(readFileSync(join(dir, ".claude", "settings.json"), "utf8")).not.toContain("factory-guardrails");
+  });
+
+  it("removes the entry when the policy is gone, and keeps everyone else's hooks", () => {
+    const dir = repo({ policy: POLICY });
+    cli(dir, "install");
+    const file = join(dir, ".claude", "settings.json");
+    const own = { matcher: "Write", hooks: [{ type: "command", command: "echo hi" }] };
+    const s = JSON.parse(readFileSync(file, "utf8"));
+    s.hooks.PreToolUse.push(own);
+    writeFileSync(file, JSON.stringify(s));
+    rmSync(join(dir, ".guardrails", "message-policy.md"));
+    cli(dir, "install");
+    expect(settings(dir)).toEqual([expect.objectContaining({ matcher: "Bash" }), own]);
+    expect(cli(dir, "status").status).toBe(0);
   });
 
   it("status reports a policy that is not wired, and install updates an old tool list", () => {
