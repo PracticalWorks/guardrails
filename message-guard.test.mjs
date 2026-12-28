@@ -27,6 +27,7 @@ describe("details nobody can approve", () => {
     ["Use 4111 1111 1111 1111, exp 09/29", "card number"],
     ["Use 4111-1111-1111-1111", "card number"],
     ["Amex 378282246310005", "card number"],
+    ["Mastercard 2223 0031 2200 3222", "card number"],
     ["4111\u200b1111\u200b1111\u200b1111", "card number"],
     ["My SSN is 123-45-6789", "Social Security number"],
     ["Account number: 000123456789", "bank account number"],
@@ -127,6 +128,8 @@ describe("the Claude Code hook", () => {
   it("asks when there is no text, a bad rules file, or a call it cannot read", () => {
     expect(said(messageHook(call({ draftId: "r-1" }), repo({ rules: RULES }))).permissionDecisionReason).toContain("no message text");
     expect(said(messageHook(call({ body: "Hi" }), repo({ rules: "{" }))).permissionDecision).toBe("ask");
+    // A floor written as text would otherwise switch the rate check off without a word.
+    expect(said(messageHook(call({ body: "Hi" }), repo({ rules: '{ "minPercent": "40" }' }))).permissionDecision).toBe("ask");
     expect(said(messageHook("not json", repo({ rules: RULES }))).permissionDecision).toBe("ask");
   });
 
