@@ -344,6 +344,11 @@ async function repoDefaults(arg) {
   for (const [key, want] of wrong) console.log(`guardrails: ${repo}: ${key} ${read.json[key] ?? "(unset)"} -> ${want}.`);
 }
 
+async function adopt(arg) {
+  await repoDefaults(arg);
+  install();
+}
+
 const HELP = `factory-guardrails — the shop's shared git hooks and agent guard
 
   install     point core.hooksPath at this package's hooks, and wire the
@@ -362,6 +367,9 @@ const HELP = `factory-guardrails — the shop's shared git hooks and agent guard
               turn on GitHub's "automatically delete head branches" for the
               repo (default: the origin remote); needs an admin token, so run
               it by hand once per repo, never from prepare
+  adopt [owner/repo]
+              install the local hooks and then apply repo defaults; explicit
+              admin-token setup, never from prepare or CI
 
 Adopt in a repo by adding ONE line to package.json:
 
@@ -380,6 +388,7 @@ else if (cmd === "agent-hook") agentHook();
 else if (cmd === "message-hook") process.stdout.write(messageHook(readFileSync(0, "utf8"), process.env.CLAUDE_PROJECT_DIR || process.cwd()));
 else if (cmd === "session-rules") process.stdout.write(sessionRules(process.env.CLAUDE_PROJECT_DIR || process.cwd()));
 else if (cmd === "repo-defaults") await repoDefaults(process.argv[3]);
+else if (cmd === "adopt") await adopt(process.argv[3]);
 else {
   console.log(HELP);
   process.exit(cmd === "--help" || cmd === "-h" ? 0 : 1);
