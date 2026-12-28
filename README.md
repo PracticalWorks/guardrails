@@ -12,8 +12,9 @@ What you get:
 - **No secret or build directory committed.** A staged `.env`, private key or credentials file, or a `dist/` or `node_modules/`, is refused at commit and again at push.
 - **Your own hooks kept.** Most shared-hooks setups silently replace a repo's existing hooks. This one hands control back to yours in `.guardrails/`.
 - **An AI agent that can't print your secrets.** A [Claude Code](https://docs.claude.com/en/docs/claude-code) `PreToolUse` hook blocks environment dumps and printing a dotenv or credentials file, while still letting the agent read and edit those files.
+- **An AI agent that can't quietly give away your terms** (opt-in). Fixed rules refuse cards, passwords and keys in any message it writes, and a person is asked about giveaway wording and before every send. No model, no cost.
 
-No build step, no runtime dependencies, about 15 kB.
+No build step, no runtime dependencies.
 
 ## Install
 
@@ -96,7 +97,9 @@ factory-guardrails install      # point core.hooksPath here + wire the agent hoo
 factory-guardrails uninstall    # restore core.hooksPath; remove only our agent-hook entry
 factory-guardrails status       # report both halves (exit 1 if either is not wired)
 factory-guardrails agent-hook   # the PreToolUse guard itself; install wires it, you never call it
-factory-guardrails repo-defaults [owner/repo]  # set GitHub defaults (admin token; idempotent)
+factory-guardrails session-rules # prints the repo's session rules; wired when .guardrails/session-rules.md exists
+factory-guardrails message-hook # the message guard itself; wired when .guardrails/message-rules.json exists
+factory-guardrails repo-defaults [owner/repo]  # set the repo's GitHub defaults (admin token; idempotent)
 factory-guardrails adopt [owner/repo]          # install locally, then set defaults (explicit only)
 ```
 
@@ -122,6 +125,37 @@ The write is additive and idempotent: your own hooks and keys stay, and a second
 Repo-specific rules go in `.guardrails/block-secret-print` (executable): it runs only after the shared guard allows, receives the same tool-call JSON on stdin, and its exit code is the verdict (2 blocks). The guard needs `jq`; without it, and on any internal error, it allows — a guard that can brick the shell gets turned off.
 
 Copied the old template in an earlier version? Delete `.claude/hooks/block-secret-print.sh` and its entry; `install` adds the one that moves with the package.
+
+## Session rules
+
+Claude Code shows only the first 4,096 characters of an MCP server's instructions, so rules delivered that way can be cut without anyone noticing. Put the ones every session must see in `.guardrails/session-rules.md` and run `install`: a `SessionStart` hook loads them on startup, on resume, after `/clear` and after a compaction. Keep the file under 9,500 characters; past that, the session is told to read the file instead. This is guidance, not a lock. What must never happen belongs in the message guard.
+
+## The message guard
+
+An agent that reads an email asking for a discount or a card number may simply comply. Add `.guardrails/message-rules.json` and run `install`: tools that draft or send a message are then checked by fixed rules. No model reads anything, so it costs nothing and gives the same answer every time.
+
+```json
+{ "minPercent": 20 }
+```
+
+`minPercent` is optional: the lowest percentage you charge. `{}` turns on everything else.
+
+1. **Refused, always.** Card and bank numbers, Social Security numbers, passwords, login codes and API keys. A wifi password is the one exception.
+2. **A person is asked.** Free work, discounts, refunds, a flat fee in place of your rate, pay that starts later, taking on liability, and a percentage under `minPercent`. The reason is shown on the approval.
+3. **Every send asks,** however clean. So does a call with no text to read, or one the rules cannot parse.
+
+The same rules run in your app:
+
+```js
+import { checkMessage } from "@practicalworks/guardrails/message-guard";
+
+const verdict = checkMessage({ text, minPercent: 20 });
+// { ok: true } or { ok: false, kind: "sensitive" | "giveaway" | "unchecked", reason }
+```
+
+Rules match words, not meaning. They miss a giveaway nobody wrote a rule for ("sort us out whenever"), an amount with no percent sign, and private facts about other clients; they also stop harmless lines like "parking is free". They do not read attached files or text typed into a browser. **A person approving the send is the real gate.** In your own app, enforce that in code (for example a tool that pauses for approval), not in a prompt.
+
+Upgrading from 0.8: `message-policy.md` and the `judge` option are gone. Replace the file with `message-rules.json` and run `install`.
 
 ## Why it works this way
 

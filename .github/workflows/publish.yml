@@ -15,7 +15,7 @@ name: publish
 on:
   push:
     branches: [main]
-    paths: ["package.json", "bin/**", "hooks/**", "agent-hooks/**", ".github/workflows/publish.yml"]
+    paths: ["package.json", "bin/**", "hooks/**", "agent-hooks/**", "lib/**", ".github/workflows/publish.yml"]
   workflow_dispatch:
 
 permissions:
