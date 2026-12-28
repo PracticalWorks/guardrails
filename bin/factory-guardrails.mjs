@@ -345,8 +345,8 @@ async function repoDefaults(arg) {
 }
 
 async function adopt(arg) {
-  install();
   await repoDefaults(arg);
+  install();
 }
 
 const HELP = `factory-guardrails — the shop's shared git hooks and agent guard

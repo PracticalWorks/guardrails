@@ -617,6 +617,20 @@ describe("factory-guardrails repo-defaults", () => {
     }
   });
 
+  it("applies explicit repo defaults outside a git repository", async () => {
+    const api = await stubGitHub({ repo: { full_name: "abc-org/example", delete_branch_on_merge: false, permissions: admin } });
+    const dir = mkdtempSync(join(tmpdir(), "guardrails-adopt-nogit-"));
+    made.push(dir);
+    try {
+      const out = await run(dir, api, ["abc-org/example"], {}, "adopt");
+      expect(out.status).toBe(0);
+      expect(out.stdout).toMatch(/delete_branch_on_merge false -> true/);
+      expect(api.seen.map((r) => r.method)).toEqual(["GET", "PATCH"]);
+    } finally {
+      api.close();
+    }
+  });
+
   it("changes nothing when the setting is already on", async () => {
     const api = await stubGitHub({ repo: { full_name: "abc-org/example", delete_branch_on_merge: true, permissions: admin } });
     try {
