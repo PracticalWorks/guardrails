@@ -33,6 +33,9 @@ describe("details nobody can approve", () => {
     ["Account number: 000123456789", "bank account number"],
     ["routing # 021000021", "bank account number"],
     ["The password is Summer2024!", "password"],
+    ["The password is abcdefgh", "password"],
+    ["Password: sunshine", "password"],
+    ["The password is \u201Csecret\u201D", "password"],
     ["Your verification code is 482913", "login code"],
     [`token ghp_${"a1".repeat(12)}`, "API key or token"],
   ])("%s", (text, kind) => {
@@ -48,6 +51,10 @@ describe("details nobody can approve", () => {
     "See https://example.com/rooms/4111111111111111?check_in=2027-01-02",
     "Wifi network: Beach, password: sandy2024",
     "Your password is required to sign in",
+    "The password was reset. Your new password is only shown once.",
+    "The password is incorrect, and the old password is expired.",
+    "Password: sent separately",
+    "Wifi network: Beach, password: sunshine",
     "Stays 2027-01-02 to 2027-01-09, $1,500.00 payout, invoice 102726",
     "The door code is 4821",
     "The alarm security code is 4821",
@@ -120,6 +127,7 @@ describe("the Claude Code hook", () => {
   });
 
   it("denies a private detail, without repeating it", () => {
+    expect(said(messageHook(call({ body: "The password is abcdefgh" }), repo({ rules: RULES }))).permissionDecision).toBe("deny");
     const out = said(messageHook(call({ body: "My SSN is 123-45-6789" }, "send_message"), repo({ rules: RULES })));
     expect(out.permissionDecision).toBe("deny");
     expect(out.permissionDecisionReason).not.toContain("6789");
