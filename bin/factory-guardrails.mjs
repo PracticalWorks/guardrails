@@ -25,7 +25,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MESSAGE_TOOLS, POLICY_FILE, messageHook } from "../lib/message-hook.mjs";
+import { MESSAGE_RULES_FILE, MESSAGE_TOOLS, messageHook } from "../lib/message-hook.mjs";
 import { RULES_FILE, sessionRules } from "../lib/session-rules.mjs";
 
 const HOOKS_DIR = resolve(fileURLToPath(new URL("../hooks", import.meta.url)));
@@ -126,7 +126,7 @@ function hookCommand(root, name) {
 }
 
 /** The hooks install wires. The message guard is opt-in: it needs the repo's own
- * policy, so a repo without one gets no entry. It fails CLOSED (`onFailure`), since
+ * rules file, so a repo without one gets no entry. It fails CLOSED (`onFailure`), since
  * a crashed check must not let the message out. Session rules are opt-in the same way:
  * no matcher, so they load on startup, resume, clear and after a compaction. */
 const AGENT_HOOKS = [
@@ -135,10 +135,10 @@ const AGENT_HOOKS = [
     name: "message-hook",
     label: "message hook",
     event: "PreToolUse",
-    file: POLICY_FILE,
+    file: MESSAGE_RULES_FILE,
     matcher: MESSAGE_TOOLS,
-    options: { timeout: 90, onFailure: "block" },
-    wanted: (root) => existsSync(join(root, POLICY_FILE)),
+    options: { timeout: 10, onFailure: "block" },
+    wanted: (root) => existsSync(join(root, MESSAGE_RULES_FILE)),
   },
   {
     name: "session-rules",
@@ -352,8 +352,9 @@ const HELP = `factory-guardrails — the shop's shared git hooks and agent guard
   status      report both halves (exit 1 if either is not wired)
   agent-hook  the Claude Code PreToolUse guard install wires (tool call on stdin)
   message-hook
-              the message guard install wires when .guardrails/message-policy.md
-              exists: refuses a draft or send that breaks that policy
+              the message guard install wires when .guardrails/message-rules.json
+              exists: refuses private details, asks a person about
+              giveaways and before any send
   session-rules
               the SessionStart hook install wires when .guardrails/session-rules.md
               exists: puts those rules in every Claude Code session
@@ -376,7 +377,7 @@ if (cmd === "install") install();
 else if (cmd === "uninstall") uninstall();
 else if (cmd === "status") status();
 else if (cmd === "agent-hook") agentHook();
-else if (cmd === "message-hook") process.stdout.write(await messageHook(readFileSync(0, "utf8"), process.env.CLAUDE_PROJECT_DIR || process.cwd()));
+else if (cmd === "message-hook") process.stdout.write(messageHook(readFileSync(0, "utf8"), process.env.CLAUDE_PROJECT_DIR || process.cwd()));
 else if (cmd === "session-rules") process.stdout.write(sessionRules(process.env.CLAUDE_PROJECT_DIR || process.cwd()));
 else if (cmd === "repo-defaults") await repoDefaults(process.argv[3]);
 else {
